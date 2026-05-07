@@ -4,6 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.projects import router as projects_router
 from app.api.tasks import router as tasks_router
 from app.core.config import settings
+from app.services.search import ensure_collections
+from app.services.storage import ensure_bucket
 
 app = FastAPI(title="Gestor de Proyectos API", version="0.1.0")
 
@@ -19,6 +21,18 @@ app.add_middleware(
 @app.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.on_event("startup")
+def startup() -> None:
+    try:
+        ensure_bucket()
+    except Exception:
+        pass
+    try:
+        ensure_collections()
+    except Exception:
+        pass
 
 
 app.include_router(projects_router, prefix="/api/projects", tags=["projects"])

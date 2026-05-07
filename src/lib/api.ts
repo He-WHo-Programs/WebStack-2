@@ -1,20 +1,32 @@
 export type Project = {
   id: number;
   title: string;
+  description: string | null;
   price: string;
   type: string;
   start_date: string;
   end_date: string;
+  logo_filename: string | null;
+  attachments: ProjectAttachment[];
   created_at: string;
   updated_at: string;
 };
 
 export type ProjectPayload = {
   title: string;
+  description: string | null;
   price: string;
   type: string;
   start_date: string;
   end_date: string;
+};
+
+export type ProjectAttachment = {
+  id: string;
+  filename: string;
+  object_name: string;
+  content_type: string;
+  size: number;
 };
 
 export type TaskStatus = "pendiente" | "en progreso" | "completada";
@@ -25,6 +37,7 @@ export type Task = {
   description: string | null;
   due_date: string | null;
   status: TaskStatus;
+  attachments: ProjectAttachment[];
   created_at: string;
   updated_at: string;
 };
@@ -49,7 +62,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     response = await fetch(url, {
       ...options,
       headers: {
-        "Content-Type": "application/json",
+        ...(options?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...options?.headers
       },
       signal: controller.signal
@@ -75,9 +88,12 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function getProjects(type?: string) {
-  const params = type ? `?type=${encodeURIComponent(type)}` : "";
-  return request<Project[]>(`${endpoint}${params}`);
+export function getProjects(params?: { type?: string; q?: string }) {
+  const search = new URLSearchParams();
+  if (params?.type) search.set("type", params.type);
+  if (params?.q) search.set("q", params.q);
+  const suffix = search.size ? `?${search.toString()}` : "";
+  return request<Project[]>(`${endpoint}${suffix}`);
 }
 
 export function createProject(payload: ProjectPayload) {
@@ -100,9 +116,32 @@ export function deleteProject(id: number) {
   });
 }
 
-export function getTasks(status?: string) {
-  const params = status ? `?status=${encodeURIComponent(status)}` : "";
-  return request<Task[]>(`${tasksEndpoint}${params}`);
+export function uploadProjectLogo(id: number, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<Project>(`${endpoint}/${id}/logo`, {
+    method: "POST",
+    headers: {},
+    body: formData
+  });
+}
+
+export function uploadProjectAttachment(id: number, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<Project>(`${endpoint}/${id}/attachments`, {
+    method: "POST",
+    headers: {},
+    body: formData
+  });
+}
+
+export function getTasks(params?: { status?: string; q?: string }) {
+  const search = new URLSearchParams();
+  if (params?.status) search.set("status", params.status);
+  if (params?.q) search.set("q", params.q);
+  const suffix = search.size ? `?${search.toString()}` : "";
+  return request<Task[]>(`${tasksEndpoint}${suffix}`);
 }
 
 export function createTask(payload: TaskPayload) {
@@ -122,5 +161,15 @@ export function updateTask(id: number, payload: TaskPayload) {
 export function deleteTask(id: number) {
   return request<void>(`${tasksEndpoint}/${id}`, {
     method: "DELETE"
+  });
+}
+
+export function uploadTaskAttachment(id: number, file: File) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<Task>(`${tasksEndpoint}/${id}/attachments`, {
+    method: "POST",
+    headers: {},
+    body: formData
   });
 }

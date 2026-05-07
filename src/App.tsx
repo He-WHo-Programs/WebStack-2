@@ -12,6 +12,9 @@ import {
   ProjectPayload,
   Task,
   TaskPayload,
+  uploadProjectAttachment,
+  uploadProjectLogo,
+  uploadTaskAttachment,
   updateProject,
   updateTask
 } from "./lib/api";
@@ -22,6 +25,7 @@ import { Label } from "./components/ui/label";
 
 const emptyForm: ProjectPayload = {
   title: "",
+  description: null,
   price: "",
   type: "web",
   start_date: "",
@@ -54,24 +58,29 @@ export default function App() {
   const [form, setForm] = useState<ProjectPayload>(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [filterType, setFilterType] = useState("");
+  const [projectQuery, setProjectQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskForm, setTaskForm] = useState<TaskPayload>(emptyTaskForm);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [taskAttachmentFiles, setTaskAttachmentFiles] = useState<File[]>([]);
   const [taskFilterStatus, setTaskFilterStatus] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
   const [tasksLoading, setTasksLoading] = useState(true);
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskError, setTaskError] = useState("");
 
   const total = useMemo(() => projects.reduce((sum, project) => sum + Number(project.price), 0), [projects]);
 
-  async function loadProjects(type = filterType) {
+  async function loadProjects(type = filterType, query = projectQuery) {
     setLoading(true);
     setError("");
     try {
-      setProjects(await getProjects(type || undefined));
+      setProjects(await getProjects({ type: type || undefined, q: query || undefined }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudieron cargar los proyectos");
     } finally {
@@ -79,11 +88,11 @@ export default function App() {
     }
   }
 
-  async function loadTasks(status = taskFilterStatus) {
+  async function loadTasks(status = taskFilterStatus, query = taskQuery) {
     setTasksLoading(true);
     setTaskError("");
     try {
-      setTasks(await getTasks(status || undefined));
+      setTasks(await getTasks({ status: status || undefined, q: query || undefined }));
     } catch (err) {
       setTaskError(err instanceof Error ? err.message : "No se pudieron cargar las tareas");
     } finally {
@@ -102,15 +111,30 @@ export default function App() {
     setError("");
     try {
       if (editingId) {
-        await updateProject(editingId, form);
+        let project = await updateProject(editingId, form);
+        if (logoFile) {
+          project = await uploadProjectLogo(editingId, logoFile);
+        }
+        for (const file of attachmentFiles) {
+          project = await uploadProjectAttachment(editingId, file);
+        }
         await loadProjects();
       } else {
-        await createProject(form);
+        const created = await createProject(form);
+        if (logoFile) {
+          await uploadProjectLogo(created.id, logoFile);
+        }
+        for (const file of attachmentFiles) {
+          await uploadProjectAttachment(created.id, file);
+        }
         setFilterType("");
-        await loadProjects("");
+        setProjectQuery("");
+        await loadProjects("", "");
       }
       setForm(emptyForm);
       setEditingId(null);
+      setLogoFile(null);
+      setAttachmentFiles([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar el proyecto");
     } finally {
@@ -130,14 +154,22 @@ export default function App() {
       };
       if (editingTaskId) {
         await updateTask(editingTaskId, payload);
+        for (const file of taskAttachmentFiles) {
+          await uploadTaskAttachment(editingTaskId, file);
+        }
         await loadTasks();
       } else {
-        await createTask(payload);
+        const created = await createTask(payload);
+        for (const file of taskAttachmentFiles) {
+          await uploadTaskAttachment(created.id, file);
+        }
         setTaskFilterStatus("");
-        await loadTasks("");
+        setTaskQuery("");
+        await loadTasks("", "");
       }
       setTaskForm(emptyTaskForm);
       setEditingTaskId(null);
+      setTaskAttachmentFiles([]);
     } catch (err) {
       setTaskError(err instanceof Error ? err.message : "No se pudo guardar la tarea");
     } finally {
@@ -169,11 +201,14 @@ export default function App() {
     setEditingId(project.id);
     setForm({
       title: project.title,
+      description: project.description,
       price: project.price,
       type: project.type,
       start_date: project.start_date,
       end_date: project.end_date
     });
+    setLogoFile(null);
+    setAttachmentFiles([]);
   }
 
   function cancelEditing() {
@@ -189,30 +224,32 @@ export default function App() {
       due_date: task.due_date,
       status: task.status
     });
+    setTaskAttachmentFiles([]);
   }
 
   function cancelTaskEditing() {
     setEditingTaskId(null);
     setTaskForm(emptyTaskForm);
+    setTaskAttachmentFiles([]);
   }
 
   return (
-    <main className="min-h-screen">
-      <section className="border-b bg-white">
+    <main className="min-h-screen pb-10">
+      <section className="border-b border-primary/10 bg-gradient-to-r from-white/80 via-secondary/35 to-accent/35 backdrop-blur-sm">
         <div className="container flex flex-col gap-5 py-8 md:flex-row md:items-end md:justify-between">
           <div className="max-w-2xl">
-            <p className="mb-2 text-sm font-medium text-primary">Bienvenido al</p>
+            <p className="mb-2 text-sm font-semibold uppercase tracking-[0.18em] text-primary/80">Bienvenido al</p>
             <h1 className="text-3xl font-semibold tracking-normal md:text-4xl">Gestor de proyectos</h1>
-            <p className="mt-3 text-muted-foreground">
+            <p className="mt-3 max-w-xl text-muted-foreground">
               Donde puedes gestionar tus proyectos online.
             </p>
           </div>
           <div className="grid grid-cols-[minmax(120px,0.8fr)_minmax(180px,1.2fr)] gap-3 text-sm md:w-[26rem]">
-            <div className="rounded-lg border bg-background p-4">
+            <div className="rounded-xl border bg-gradient-to-br from-white to-secondary/70 p-4 shadow-sm">
               <p className="text-muted-foreground">Proyectos</p>
               <p className="mt-1 text-2xl font-semibold">{projects.length}</p>
             </div>
-            <div className="min-w-0 rounded-lg border bg-background p-4">
+            <div className="min-w-0 rounded-xl border bg-gradient-to-br from-white to-accent/70 p-4 shadow-sm">
               <p className="text-muted-foreground">Total</p>
               <p className="mt-1 truncate text-[clamp(1.35rem,2.4vw,2rem)] font-semibold leading-tight">
                 {formatCurrency(String(total))}
@@ -223,8 +260,9 @@ export default function App() {
       </section>
 
       <section className="container grid gap-6 py-8 lg:grid-cols-[380px_1fr]">
-        <Card>
-          <CardHeader>
+        <Card className="overflow-hidden border-white/70 bg-white/88 shadow-[0_12px_30px_rgba(70,95,85,0.08)] backdrop-blur-sm">
+          <div className="h-1.5 bg-gradient-to-r from-primary/70 via-primary/35 to-accent/80" />
+          <CardHeader className="bg-gradient-to-b from-secondary/35 to-transparent">
             <CardTitle>{editingId ? "Editar proyecto" : "Nuevo proyecto"}</CardTitle>
             <CardDescription>Los campos de fecha validan que el cierre no quede antes del inicio.</CardDescription>
           </CardHeader>
@@ -238,6 +276,17 @@ export default function App() {
                   value={form.title}
                   onChange={(event) => setForm({ ...form, title: event.target.value })}
                   placeholder="Nombre del proyecto?"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="project_description">Descripcion</Label>
+                <textarea
+                  id="project_description"
+                  className="flex min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  value={form.description ?? ""}
+                  onChange={(event) => setForm({ ...form, description: event.target.value || null })}
+                  placeholder="Opcional"
                 />
               </div>
 
@@ -265,7 +314,7 @@ export default function App() {
                   <Label htmlFor="type">Tipo</Label>
                   <select
                     id="type"
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex h-10 w-full rounded-md border border-input bg-background/90 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     value={form.type}
                     onChange={(event) => setForm({ ...form, type: event.target.value })}
                   >
@@ -275,6 +324,27 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="project_logo">Logo</Label>
+                  <Input
+                    id="project_logo"
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="project_attachments">Adjuntos</Label>
+                  <Input
+                    id="project_attachments"
+                    type="file"
+                    multiple
+                    onChange={(event) => setAttachmentFiles(Array.from(event.target.files ?? []))}
+                  />
                 </div>
               </div>
 
@@ -317,18 +387,27 @@ export default function App() {
         </Card>
 
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-lg border bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-xl border bg-gradient-to-r from-white/90 via-secondary/35 to-accent/35 p-4 shadow-sm backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Filter className="h-4 w-4 text-primary" />
               <span>Filtrar por tipo</span>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={projectQuery}
+                onChange={(event) => {
+                  setProjectQuery(event.target.value);
+                  void loadProjects(filterType, event.target.value);
+                }}
+                placeholder="Buscar por titulo o descripcion"
+                className="sm:w-72"
+              />
               <select
                 className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 value={filterType}
                 onChange={(event) => {
                   setFilterType(event.target.value);
-                  void loadProjects(event.target.value);
+                  void loadProjects(event.target.value, projectQuery);
                 }}
               >
                 <option value="">Todos</option>
@@ -338,7 +417,7 @@ export default function App() {
                   </option>
                 ))}
               </select>
-              <Button type="button" variant="outline" size="icon" onClick={() => void loadProjects()} aria-label="Actualizar">
+              <Button type="button" variant="outline" size="icon" onClick={() => void loadProjects(filterType, projectQuery)} aria-label="Actualizar">
                 <RefreshCw className="h-4 w-4" />
               </Button>
             </div>
@@ -346,8 +425,8 @@ export default function App() {
 
           {error && <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">{error}</div>}
 
-          <div className="overflow-hidden rounded-lg border bg-white">
-            <div className="grid grid-cols-[1.4fr_0.8fr_0.8fr_1.1fr_104px] gap-4 border-b bg-muted px-4 py-3 text-sm font-medium text-muted-foreground max-lg:hidden">
+          <div className="overflow-hidden rounded-xl border bg-white/92 shadow-md shadow-primary/5">
+            <div className="grid grid-cols-[1.4fr_0.8fr_0.8fr_1.1fr_104px] gap-4 border-b bg-gradient-to-r from-secondary/70 to-accent/60 px-4 py-3 text-sm font-medium text-muted-foreground max-lg:hidden">
               <span>Proyecto</span>
               <span>Tipo</span>
               <span>Precio</span>
@@ -364,13 +443,36 @@ export default function App() {
                 {projects.map((project) => (
                   <article
                     key={project.id}
-                    className="grid gap-4 p-4 lg:grid-cols-[1.4fr_0.8fr_0.8fr_1.1fr_104px] lg:items-center"
+                    className="grid gap-4 bg-white/55 p-4 transition-colors hover:bg-secondary/25 lg:grid-cols-[1.4fr_0.8fr_0.8fr_1.1fr_104px] lg:items-center"
                   >
                     <div>
                       <h2 className="font-medium">{project.title}</h2>
+                      <p className="mt-1 text-sm text-muted-foreground">{project.description || "Sin descripcion"}</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {project.logo_filename && (
+                          <a href={`/api/projects/${project.id}/logo`} target="_blank" rel="noreferrer">
+                            <img
+                              src={`/api/projects/${project.id}/logo`}
+                              alt={project.logo_filename}
+                              className="h-12 w-12 rounded-md border object-cover"
+                            />
+                          </a>
+                        )}
+                        {project.attachments.map((attachment) => (
+                          <a
+                            key={attachment.id}
+                            href={`/api/projects/${project.id}/attachments/${attachment.id}`}
+                            className="inline-flex items-center rounded-md border border-input px-2.5 py-1 text-xs text-muted-foreground"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {attachment.filename}
+                          </a>
+                        ))}
+                      </div>
                       <p className="mt-1 text-sm text-muted-foreground">Actualizado {formatDate(project.updated_at.slice(0, 10))}</p>
                     </div>
-                    <span className="w-fit rounded-md bg-accent px-2.5 py-1 text-sm font-medium">{project.type}</span>
+                    <span className="w-fit rounded-full bg-accent/90 px-3 py-1 text-sm font-medium text-accent-foreground shadow-sm">{project.type}</span>
                     <p className="font-semibold">{formatCurrency(project.price)}</p>
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <CalendarDays className="h-4 w-4" />
@@ -394,16 +496,17 @@ export default function App() {
         </div>
       </section>
 
-      <section className="container border-t-2 border-black py-8">
+      <section className="container border-t-2 border-black/80 py-8">
         <div className="mb-6 max-w-2xl">
-          <p className="mb-2 text-sm font-medium text-primary">Tareas</p>
+          <p className="mb-2 text-sm font-semibold uppercase tracking-[0.18em] text-primary/80">Tareas</p>
           <h2 className="text-2xl font-semibold tracking-normal md:text-3xl">Seguimiento diario</h2>
-          <p className="mt-3 text-muted-foreground">Controla lo pendiente, lo que está en marcha y lo que ya se completó.</p>
+          <p className="mt-3 text-muted-foreground">Controla lo pendiente, lo que esta en marcha y lo que ya se completo.</p>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-          <Card>
-            <CardHeader>
+          <Card className="overflow-hidden border-white/70 bg-white/88 shadow-[0_12px_30px_rgba(70,95,85,0.08)] backdrop-blur-sm">
+            <div className="h-1.5 bg-gradient-to-r from-accent/90 via-primary/35 to-primary/65" />
+            <CardHeader className="bg-gradient-to-b from-accent/20 to-transparent">
               <CardTitle>{editingTaskId ? "Editar tarea" : "Nueva tarea"}</CardTitle>
               <CardDescription>La descripcion y la fecha limite son opcionales.</CardDescription>
             </CardHeader>
@@ -455,7 +558,7 @@ export default function App() {
                     <Label htmlFor="task_status">Estado</Label>
                     <select
                       id="task_status"
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex h-10 w-full rounded-md border border-input bg-background/90 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       value={taskForm.status}
                       onChange={(event) => setTaskForm({ ...taskForm, status: event.target.value as TaskPayload["status"] })}
                     >
@@ -466,6 +569,16 @@ export default function App() {
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="task_attachments">Archivos</Label>
+                  <Input
+                    id="task_attachments"
+                    type="file"
+                    multiple
+                    onChange={(event) => setTaskAttachmentFiles(Array.from(event.target.files ?? []))}
+                  />
                 </div>
 
                 <div className="flex gap-2">
@@ -484,18 +597,27 @@ export default function App() {
           </Card>
 
           <div className="space-y-4">
-            <div className="flex flex-col gap-3 rounded-lg border bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 rounded-xl border bg-gradient-to-r from-white/90 via-secondary/35 to-accent/35 p-4 shadow-sm backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <SquareCheckBig className="h-4 w-4 text-primary" />
                 <span>Filtrar por estado</span>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={taskQuery}
+                  onChange={(event) => {
+                    setTaskQuery(event.target.value);
+                    void loadTasks(taskFilterStatus, event.target.value);
+                  }}
+                  placeholder="Buscar por titulo o descripcion"
+                  className="sm:w-72"
+                />
                 <select
                   className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   value={taskFilterStatus}
                   onChange={(event) => {
                     setTaskFilterStatus(event.target.value);
-                    void loadTasks(event.target.value);
+                    void loadTasks(event.target.value, taskQuery);
                   }}
                 >
                   <option value="">Todos</option>
@@ -505,7 +627,7 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <Button type="button" variant="outline" size="icon" onClick={() => void loadTasks()} aria-label="Actualizar tareas">
+                <Button type="button" variant="outline" size="icon" onClick={() => void loadTasks(taskFilterStatus, taskQuery)} aria-label="Actualizar tareas">
                   <RefreshCw className="h-4 w-4" />
                 </Button>
               </div>
@@ -513,8 +635,8 @@ export default function App() {
 
             {taskError && <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">{taskError}</div>}
 
-            <div className="overflow-hidden rounded-lg border bg-white">
-              <div className="grid grid-cols-[1.1fr_1.4fr_0.9fr_0.9fr_104px] gap-4 border-b bg-muted px-4 py-3 text-sm font-medium text-muted-foreground max-lg:hidden">
+            <div className="overflow-hidden rounded-xl border bg-white/92 shadow-md shadow-primary/5">
+              <div className="grid grid-cols-[1.1fr_1.4fr_0.9fr_0.9fr_104px] gap-4 border-b bg-gradient-to-r from-secondary/70 to-accent/60 px-4 py-3 text-sm font-medium text-muted-foreground max-lg:hidden">
                 <span>Titulo</span>
                 <span>Descripcion</span>
                 <span>Fecha limite</span>
@@ -529,9 +651,24 @@ export default function App() {
               ) : (
                 <div className="divide-y">
                   {tasks.map((task) => (
-                    <article key={task.id} className="grid gap-4 p-4 lg:grid-cols-[1.1fr_1.4fr_0.9fr_0.9fr_104px] lg:items-center">
+                    <article key={task.id} className="grid gap-4 bg-white/55 p-4 transition-colors hover:bg-secondary/25 lg:grid-cols-[1.1fr_1.4fr_0.9fr_0.9fr_104px] lg:items-center">
                       <div>
                         <h3 className="font-medium">{task.title}</h3>
+                        {task.attachments.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {task.attachments.map((attachment) => (
+                              <a
+                                key={attachment.id}
+                                href={`/api/tasks/${task.id}/attachments/${attachment.id}`}
+                                className="inline-flex items-center rounded-md border border-input px-2.5 py-1 text-xs text-muted-foreground"
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {attachment.filename}
+                              </a>
+                            ))}
+                          </div>
+                        )}
                         <p className="mt-1 text-sm text-muted-foreground">Actualizado {formatDate(task.updated_at.slice(0, 10))}</p>
                       </div>
                       <p className="text-sm text-muted-foreground">{task.description || "Sin descripcion"}</p>
@@ -539,7 +676,7 @@ export default function App() {
                         <CalendarDays className="h-4 w-4" />
                         <span>{task.due_date ? formatDate(task.due_date) : "Sin fecha"}</span>
                       </div>
-                      <span className="w-fit rounded-md bg-accent px-2.5 py-1 text-sm font-medium">{task.status}</span>
+                      <span className="w-fit rounded-full bg-accent/90 px-3 py-1 text-sm font-medium text-accent-foreground shadow-sm">{task.status}</span>
                       <div className="flex justify-end gap-2">
                         <Button type="button" variant="outline" size="icon" onClick={() => startEditingTask(task)} aria-label="Editar tarea">
                           <Edit3 className="h-4 w-4" />

@@ -11,7 +11,7 @@ Aplicacion simple con PostgreSQL, FastAPI, Alembic, React y componentes estilo s
 ## Backend
 
 ```powershell
-docker compose up -d postgres
+docker compose up -d postgres minio typesense
 cd backend
 uv sync
 uv run alembic upgrade head
@@ -19,6 +19,8 @@ uv run uvicorn app.main:app --reload
 ```
 
 API: http://127.0.0.1:8000
+MinIO Console: http://127.0.0.1:9001
+TypeSense: http://127.0.0.1:8108/health
 
 ## Frontend
 

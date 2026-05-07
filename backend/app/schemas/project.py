@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 class ProjectBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
     price: Decimal = Field(..., ge=0, max_digits=12, decimal_places=2)
     type: str = Field(..., min_length=1, max_length=40)
     start_date: date
@@ -26,14 +27,26 @@ class ProjectCreate(ProjectBase):
 
 class ProjectUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     type: str | None = Field(default=None, min_length=1, max_length=40)
     start_date: date | None = None
     end_date: date | None = None
 
 
+class ProjectAttachment(BaseModel):
+    id: str
+    filename: str
+    object_name: str
+    content_type: str
+    size: int
+
+
 class ProjectRead(ProjectBase):
     id: int
+    logo_filename: str | None = None
+    logo_url: str | None = None
+    attachments: list[ProjectAttachment] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

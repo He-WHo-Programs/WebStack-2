@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.project import ProjectAttachment
+
 TaskStatus = Literal["pendiente", "en progreso", "completada"]
 
 
@@ -26,6 +28,7 @@ class TaskUpdate(BaseModel):
 
 class TaskRead(TaskBase):
     id: int
+    attachments: list[ProjectAttachment] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
