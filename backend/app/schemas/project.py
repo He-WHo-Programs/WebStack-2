@@ -1,0 +1,40 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ProjectBase(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    price: Decimal = Field(..., ge=0, max_digits=12, decimal_places=2)
+    type: str = Field(..., min_length=1, max_length=40)
+    start_date: date
+    end_date: date
+
+    @field_validator("end_date")
+    @classmethod
+    def end_date_must_not_precede_start(cls, end_date: date, info) -> date:
+        start_date = info.data.get("start_date")
+        if start_date and end_date < start_date:
+            raise ValueError("La fecha de fin no puede ser anterior a la fecha de inicio")
+        return end_date
+
+
+class ProjectCreate(ProjectBase):
+    pass
+
+
+class ProjectUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    type: str | None = Field(default=None, min_length=1, max_length=40)
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class ProjectRead(ProjectBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
