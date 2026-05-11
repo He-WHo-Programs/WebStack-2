@@ -7,9 +7,12 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.api.common import database_unavailable_error
+from app.api.deps import get_client_id
 from app.db.session import get_db
 from app.models.project import Project
+from app.schemas.drive import DriveImportRequest
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
+from app.services.drive import download_drive_file
 from app.services.mail import get_notification_recipient, send_completion_email
 from app.services.search import PROJECTS_COLLECTION, delete_document, search_documents, upsert_document
 from app.services.storage import get_object, remove_object, serialize_attachment, upload_bytes
@@ -173,6 +176,76 @@ async def upload_project_attachment(project_id: int, file: UploadFile = File(...
             filename=file.filename or "archivo",
             object_name=object_name,
             content_type=file.content_type or "application/octet-stream",
+            size=len(content),
+        )
+    )
+    project.attachments = attachments
+    db.commit()
+    db.refresh(project)
+    try:
+        sync_project(project)
+    except Exception:
+        pass
+    return project
+
+
+@router.post("/{project_id}/logo/from-drive", response_model=ProjectRead)
+def import_project_logo_from_drive(
+    project_id: int,
+    payload: DriveImportRequest,
+    client_id: str = Depends(get_client_id),
+    db: Session = Depends(get_db),
+) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proyecto no encontrado")
+
+    try:
+        filename, content, content_type = download_drive_file(db, client_id, payload.file_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    object_name = f"projects/{project_id}/logo/{uuid4()}-{filename}"
+    upload_bytes(object_name, content, content_type)
+    remove_object(project.logo_object_name)
+    project.logo_object_name = object_name
+    project.logo_filename = filename
+    project.logo_content_type = content_type
+    db.commit()
+    db.refresh(project)
+    try:
+        sync_project(project)
+    except Exception:
+        pass
+    return project
+
+
+@router.post("/{project_id}/attachments/from-drive", response_model=ProjectRead)
+def import_project_attachment_from_drive(
+    project_id: int,
+    payload: DriveImportRequest,
+    client_id: str = Depends(get_client_id),
+    db: Session = Depends(get_db),
+) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proyecto no encontrado")
+
+    try:
+        filename, content, content_type = download_drive_file(db, client_id, payload.file_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    attachment_id = str(uuid4())
+    object_name = f"projects/{project_id}/attachments/{attachment_id}-{filename}"
+    upload_bytes(object_name, content, content_type)
+    attachments = list(project.attachments or [])
+    attachments.append(
+        serialize_attachment(
+            attachment_id=attachment_id,
+            filename=filename,
+            object_name=object_name,
+            content_type=content_type,
             size=len(content),
         )
     )

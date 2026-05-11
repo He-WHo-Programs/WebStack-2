@@ -1,14 +1,23 @@
-import { CalendarDays, Edit3, Filter, Plus, RefreshCw, Save, SquareCheckBig, Trash2, X } from "lucide-react";
+import { CalendarDays, Cloud, Edit3, Filter, HardDrive, Plus, RefreshCw, Save, SquareCheckBig, Trash2, X } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
   createProject,
   createTask,
+  buildDriveConnectUrl,
+  disconnectDrive,
+  DriveConnectionStatus,
+  DriveItem,
   deleteProject,
   deleteTask,
+  getDriveStatus,
   getProjects,
   getTasks,
   getMailboxMessages,
+  importProjectAttachmentFromDrive,
+  importProjectLogoFromDrive,
+  importTaskAttachmentFromDrive,
+  listDriveItems,
   MailboxMessage,
   notifyProjectClient,
   notifyTaskClient,
@@ -49,6 +58,7 @@ const emptyTaskForm: TaskPayload = {
 
 const projectTypes = ["web", "mobile", "desktop", "api", "data", "design", "otros"];
 const taskStatuses = ["pendiente", "en progreso", "completada"] as const;
+type UploadSource = "local" | "drive";
 
 function formatCurrency(value: string) {
   return new Intl.NumberFormat("es-ES", {
@@ -61,6 +71,195 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat("es-ES", { dateStyle: "medium" }).format(new Date(`${value}T00:00:00`));
 }
 
+type DrivePickerProps = {
+  multiple?: boolean;
+  selectedItems: DriveItem[];
+  onSelectionChange: (items: DriveItem[]) => void;
+};
+
+function normalizeDrivePath(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return "/";
+  }
+  const segments = trimmed.split("/").filter(Boolean);
+  return segments.length ? `/${segments.join("/")}` : "/";
+}
+
+function joinDrivePath(basePath: string, segment: string) {
+  const normalizedBase = normalizeDrivePath(basePath);
+  return normalizedBase === "/" ? `/${segment}` : `${normalizedBase}/${segment}`;
+}
+
+function parentDrivePath(currentPath: string) {
+  const segments = normalizeDrivePath(currentPath).split("/").filter(Boolean);
+  if (segments.length <= 1) {
+    return "/";
+  }
+  return `/${segments.slice(0, -1).join("/")}`;
+}
+
+function DrivePicker({ multiple = false, selectedItems, onSelectionChange }: DrivePickerProps) {
+  const [path, setPath] = useState("/");
+  const [items, setItems] = useState<DriveItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function loadPath(nextPath = path) {
+    setLoading(true);
+    setError("");
+    try {
+      const normalizedPath = normalizeDrivePath(nextPath);
+      setPath(normalizedPath);
+      setItems(await listDriveItems(normalizedPath));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo consultar Google Drive");
+      setItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadPath("/");
+  }, []);
+
+  function toggleItem(item: DriveItem) {
+    if (item.kind === "folder") {
+      void loadPath(joinDrivePath(path, item.name));
+      return;
+    }
+
+    if (!multiple) {
+      onSelectionChange([item]);
+      return;
+    }
+
+    const exists = selectedItems.some((selected) => selected.id === item.id);
+    if (exists) {
+      onSelectionChange(selectedItems.filter((selected) => selected.id !== item.id));
+    } else {
+      onSelectionChange([...selectedItems, item]);
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-dashed border-primary/25 bg-secondary/10 p-3">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Input value={path} onChange={(event) => setPath(event.target.value)} placeholder="/Clientes/2026" />
+        <div className="grid grid-cols-2 gap-2 sm:flex">
+          <Button type="button" variant="outline" onClick={() => void loadPath(path)} disabled={loading}>
+            {loading ? "Buscando..." : "Ver Drive"}
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void loadPath(parentDrivePath(path))} disabled={loading || path === "/"}>
+            Subir nivel
+          </Button>
+        </div>
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        Ruta actual: <span className="font-medium text-foreground/80">{path}</span>
+      </p>
+
+      {selectedItems.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {selectedItems.map((item) => (
+            <span key={item.id} className="rounded-full bg-accent/80 px-3 py-1 text-xs font-medium text-accent-foreground">
+              {item.name}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {error && <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</div>}
+
+      {items.length > 0 ? (
+        <div className="max-h-52 space-y-2 overflow-auto rounded-md border bg-white/80 p-2">
+          {items.map((item) => {
+            const selected = selectedItems.some((selectedItem) => selectedItem.id === item.id);
+            const isFolder = item.kind === "folder";
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => toggleItem(item)}
+                className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm transition-colors ${
+                  isFolder
+                    ? "bg-secondary/35 hover:bg-secondary/60"
+                    : selected
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-white hover:bg-accent/35"
+                }`}
+              >
+                <span className="truncate">{item.name}</span>
+                <span className="ml-3 shrink-0 text-xs uppercase">{isFolder ? "carpeta" : "archivo"}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        !loading && <div className="rounded-md border bg-white/70 px-3 py-4 text-sm text-muted-foreground">No hay elementos en esta ruta.</div>
+      )}
+    </div>
+  );
+}
+
+type UploadSourceFieldProps = {
+  id: string;
+  label: string;
+  source: UploadSource;
+  onSourceChange: (source: UploadSource) => void;
+  localInput: React.ReactNode;
+  drivePicker: React.ReactNode;
+};
+
+function UploadSourceField({ id, label, source, onSourceChange, localInput, drivePicker }: UploadSourceFieldProps) {
+  return (
+    <div className="space-y-3 rounded-xl border border-primary/10 bg-gradient-to-b from-white to-secondary/10 p-4">
+      <div className="space-y-2">
+        <Label htmlFor={id}>{label}</Label>
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant={source === "local" ? "default" : "outline"} onClick={() => onSourceChange("local")}>
+            <HardDrive className="h-4 w-4" />
+            Este equipo
+          </Button>
+          <Button type="button" variant={source === "drive" ? "default" : "outline"} onClick={() => onSourceChange("drive")}>
+            <Cloud className="h-4 w-4" />
+            Google Drive
+          </Button>
+        </div>
+      </div>
+
+      {source === "local" ? localInput : drivePicker}
+    </div>
+  );
+}
+
+function DriveConnectionPrompt({ message }: { message: string }) {
+  return (
+    <div className="flex min-h-44 flex-col justify-between rounded-xl border border-dashed border-primary/25 bg-gradient-to-b from-white via-secondary/5 to-accent/10 p-4">
+      <div className="space-y-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <Cloud className="h-5 w-5" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-foreground">Google Drive no esta conectado</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">{message}</p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-4 w-full justify-center border-primary/20 bg-white/80"
+        onClick={() => window.location.assign(buildDriveConnectUrl())}
+      >
+        <Cloud className="h-4 w-4" />
+        Conectar Google Drive
+      </Button>
+    </div>
+  );
+}
+
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [form, setForm] = useState<ProjectPayload>(emptyForm);
@@ -70,12 +269,18 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [projectLogoSource, setProjectLogoSource] = useState<UploadSource>("local");
+  const [projectAttachmentSource, setProjectAttachmentSource] = useState<UploadSource>("local");
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
+  const [driveLogoItems, setDriveLogoItems] = useState<DriveItem[]>([]);
+  const [driveAttachmentItems, setDriveAttachmentItems] = useState<DriveItem[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskForm, setTaskForm] = useState<TaskPayload>(emptyTaskForm);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
+  const [taskAttachmentSource, setTaskAttachmentSource] = useState<UploadSource>("local");
   const [taskAttachmentFiles, setTaskAttachmentFiles] = useState<File[]>([]);
+  const [taskDriveAttachmentItems, setTaskDriveAttachmentItems] = useState<DriveItem[]>([]);
   const [taskFilterStatus, setTaskFilterStatus] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
   const [tasksLoading, setTasksLoading] = useState(true);
@@ -85,6 +290,8 @@ export default function App() {
   const [mailboxLoading, setMailboxLoading] = useState(true);
   const [mailboxSyncing, setMailboxSyncing] = useState(false);
   const [mailboxError, setMailboxError] = useState("");
+  const [driveStatus, setDriveStatus] = useState<DriveConnectionStatus>({ connected: false, google_email: null, created_at: null });
+  const [driveStatusLoading, setDriveStatusLoading] = useState(true);
 
   const total = useMemo(() => projects.reduce((sum, project) => sum + Number(project.price), 0), [projects]);
 
@@ -124,10 +331,34 @@ export default function App() {
     }
   }
 
+  async function loadDriveStatus() {
+    setDriveStatusLoading(true);
+    try {
+      setDriveStatus(await getDriveStatus());
+    } catch {
+      setDriveStatus({ connected: false, google_email: null, created_at: null });
+    } finally {
+      setDriveStatusLoading(false);
+    }
+  }
+
   useEffect(() => {
     void loadProjects("");
     void loadTasks("");
     void loadMailbox();
+    void loadDriveStatus();
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("drive_connected") === "1") {
+      void loadDriveStatus();
+      params.delete("drive_connected");
+      params.delete("client_id");
+      const next = params.toString();
+      const target = `${window.location.pathname}${next ? `?${next}` : ""}`;
+      window.history.replaceState({}, "", target);
+    }
   }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -137,20 +368,38 @@ export default function App() {
     try {
       if (editingId) {
         let project = await updateProject(editingId, form);
-        if (logoFile) {
+        if (projectLogoSource === "local" && logoFile) {
           project = await uploadProjectLogo(editingId, logoFile);
         }
-        for (const file of attachmentFiles) {
-          project = await uploadProjectAttachment(editingId, file);
+        if (projectLogoSource === "drive" && driveLogoItems[0]) {
+          project = await importProjectLogoFromDrive(editingId, driveLogoItems[0].id);
+        }
+        if (projectAttachmentSource === "local") {
+          for (const file of attachmentFiles) {
+            project = await uploadProjectAttachment(editingId, file);
+          }
+        } else {
+          for (const item of driveAttachmentItems) {
+            project = await importProjectAttachmentFromDrive(editingId, item.id);
+          }
         }
         await loadProjects();
       } else {
         const created = await createProject(form);
-        if (logoFile) {
+        if (projectLogoSource === "local" && logoFile) {
           await uploadProjectLogo(created.id, logoFile);
         }
-        for (const file of attachmentFiles) {
-          await uploadProjectAttachment(created.id, file);
+        if (projectLogoSource === "drive" && driveLogoItems[0]) {
+          await importProjectLogoFromDrive(created.id, driveLogoItems[0].id);
+        }
+        if (projectAttachmentSource === "local") {
+          for (const file of attachmentFiles) {
+            await uploadProjectAttachment(created.id, file);
+          }
+        } else {
+          for (const item of driveAttachmentItems) {
+            await importProjectAttachmentFromDrive(created.id, item.id);
+          }
         }
         setFilterType("");
         setProjectQuery("");
@@ -160,6 +409,10 @@ export default function App() {
       setEditingId(null);
       setLogoFile(null);
       setAttachmentFiles([]);
+      setDriveLogoItems([]);
+      setDriveAttachmentItems([]);
+      setProjectLogoSource("local");
+      setProjectAttachmentSource("local");
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar el proyecto");
     } finally {
@@ -179,14 +432,26 @@ export default function App() {
       };
       if (editingTaskId) {
         await updateTask(editingTaskId, payload);
-        for (const file of taskAttachmentFiles) {
-          await uploadTaskAttachment(editingTaskId, file);
+        if (taskAttachmentSource === "local") {
+          for (const file of taskAttachmentFiles) {
+            await uploadTaskAttachment(editingTaskId, file);
+          }
+        } else {
+          for (const item of taskDriveAttachmentItems) {
+            await importTaskAttachmentFromDrive(editingTaskId, item.id);
+          }
         }
         await loadTasks();
       } else {
         const created = await createTask(payload);
-        for (const file of taskAttachmentFiles) {
-          await uploadTaskAttachment(created.id, file);
+        if (taskAttachmentSource === "local") {
+          for (const file of taskAttachmentFiles) {
+            await uploadTaskAttachment(created.id, file);
+          }
+        } else {
+          for (const item of taskDriveAttachmentItems) {
+            await importTaskAttachmentFromDrive(created.id, item.id);
+          }
         }
         setTaskFilterStatus("");
         setTaskQuery("");
@@ -195,6 +460,8 @@ export default function App() {
       setTaskForm(emptyTaskForm);
       setEditingTaskId(null);
       setTaskAttachmentFiles([]);
+      setTaskDriveAttachmentItems([]);
+      setTaskAttachmentSource("local");
     } catch (err) {
       setTaskError(err instanceof Error ? err.message : "No se pudo guardar la tarea");
     } finally {
@@ -255,6 +522,15 @@ export default function App() {
     }
   }
 
+  async function handleDriveDisconnect() {
+    try {
+      await disconnectDrive();
+      await loadDriveStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo desconectar Google Drive");
+    }
+  }
+
   function startEditing(project: Project) {
     setEditingId(project.id);
     setForm({
@@ -269,11 +545,21 @@ export default function App() {
     });
     setLogoFile(null);
     setAttachmentFiles([]);
+    setDriveLogoItems([]);
+    setDriveAttachmentItems([]);
+    setProjectLogoSource("local");
+    setProjectAttachmentSource("local");
   }
 
   function cancelEditing() {
     setEditingId(null);
     setForm(emptyForm);
+    setLogoFile(null);
+    setAttachmentFiles([]);
+    setDriveLogoItems([]);
+    setDriveAttachmentItems([]);
+    setProjectLogoSource("local");
+    setProjectAttachmentSource("local");
   }
 
   function startEditingTask(task: Task) {
@@ -286,12 +572,44 @@ export default function App() {
       status: task.status
     });
     setTaskAttachmentFiles([]);
+    setTaskDriveAttachmentItems([]);
+    setTaskAttachmentSource("local");
   }
 
   function cancelTaskEditing() {
     setEditingTaskId(null);
     setTaskForm(emptyTaskForm);
     setTaskAttachmentFiles([]);
+    setTaskDriveAttachmentItems([]);
+    setTaskAttachmentSource("local");
+  }
+
+  function renderDriveConnectionCard() {
+    return (
+      <div className="rounded-xl border border-primary/15 bg-gradient-to-r from-white to-accent/10 p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium">Google Drive</p>
+            <p className="text-sm text-muted-foreground">
+              {driveStatus.connected
+                ? `Conectado como ${driveStatus.google_email ?? "cuenta Google"}`
+                : "Conecta tu propia cuenta para importar archivos por usuario."}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" disabled={driveStatusLoading} onClick={() => window.location.assign(buildDriveConnectUrl())}>
+              <Cloud className="h-4 w-4" />
+              {driveStatus.connected ? "Reconectar" : "Conectar Google Drive"}
+            </Button>
+            {driveStatus.connected && (
+              <Button type="button" variant="ghost" onClick={() => void handleDriveDisconnect()}>
+                Desconectar
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -320,7 +638,7 @@ export default function App() {
         </div>
       </section>
 
-      <section className="container grid gap-6 py-8 lg:grid-cols-[380px_1fr]">
+      <section className="container grid gap-6 py-8 lg:grid-cols-[460px_1fr] xl:grid-cols-[500px_1fr]">
         <Card className="overflow-hidden border-white/70 bg-white/88 shadow-[0_12px_30px_rgba(70,95,85,0.08)] backdrop-blur-sm">
           <div className="h-1.5 bg-gradient-to-r from-primary/70 via-primary/35 to-accent/80" />
           <CardHeader className="bg-gradient-to-b from-secondary/35 to-transparent">
@@ -418,25 +736,63 @@ export default function App() {
                 )}
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="project_logo">Logo</Label>
-                  <Input
-                    id="project_logo"
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="project_attachments">Adjuntos</Label>
-                  <Input
-                    id="project_attachments"
-                    type="file"
-                    multiple
-                    onChange={(event) => setAttachmentFiles(Array.from(event.target.files ?? []))}
-                  />
-                </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <UploadSourceField
+                  id="project_logo"
+                  label="Logo"
+                  source={projectLogoSource}
+                  onSourceChange={(source) => {
+                    setProjectLogoSource(source);
+                    if (source === "local") {
+                      setDriveLogoItems([]);
+                    } else {
+                      setLogoFile(null);
+                    }
+                  }}
+                  localInput={
+                    <Input
+                      id="project_logo"
+                      type="file"
+                      accept="image/*"
+                      onChange={(event) => setLogoFile(event.target.files?.[0] ?? null)}
+                    />
+                  }
+                  drivePicker={
+                    driveStatus.connected ? (
+                      <DrivePicker selectedItems={driveLogoItems} onSelectionChange={setDriveLogoItems} />
+                    ) : (
+                      <DriveConnectionPrompt message="Conecta Google Drive para elegir un logo desde tu propia cuenta." />
+                    )
+                  }
+                />
+                <UploadSourceField
+                  id="project_attachments"
+                  label="Adjuntos"
+                  source={projectAttachmentSource}
+                  onSourceChange={(source) => {
+                    setProjectAttachmentSource(source);
+                    if (source === "local") {
+                      setDriveAttachmentItems([]);
+                    } else {
+                      setAttachmentFiles([]);
+                    }
+                  }}
+                  localInput={
+                    <Input
+                      id="project_attachments"
+                      type="file"
+                      multiple
+                      onChange={(event) => setAttachmentFiles(Array.from(event.target.files ?? []))}
+                    />
+                  }
+                  drivePicker={
+                    driveStatus.connected ? (
+                      <DrivePicker multiple selectedItems={driveAttachmentItems} onSelectionChange={setDriveAttachmentItems} />
+                    ) : (
+                      <DriveConnectionPrompt message="Conecta Google Drive para importar adjuntos desde tu propia cuenta." />
+                    )
+                  }
+                />
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
@@ -478,6 +834,7 @@ export default function App() {
         </Card>
 
         <div className="space-y-4">
+          {renderDriveConnectionCard()}
           <div className="flex flex-col gap-3 rounded-xl border bg-gradient-to-r from-white/90 via-secondary/35 to-accent/35 p-4 shadow-sm backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Filter className="h-4 w-4 text-primary" />
@@ -682,15 +1039,34 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <Label htmlFor="task_attachments">Archivos</Label>
-                  <Input
-                    id="task_attachments"
-                    type="file"
-                    multiple
-                    onChange={(event) => setTaskAttachmentFiles(Array.from(event.target.files ?? []))}
-                  />
-                </div>
+                <UploadSourceField
+                  id="task_attachments"
+                  label="Archivos"
+                  source={taskAttachmentSource}
+                  onSourceChange={(source) => {
+                    setTaskAttachmentSource(source);
+                    if (source === "local") {
+                      setTaskDriveAttachmentItems([]);
+                    } else {
+                      setTaskAttachmentFiles([]);
+                    }
+                  }}
+                  localInput={
+                    <Input
+                      id="task_attachments"
+                      type="file"
+                      multiple
+                      onChange={(event) => setTaskAttachmentFiles(Array.from(event.target.files ?? []))}
+                    />
+                  }
+                  drivePicker={
+                    driveStatus.connected ? (
+                      <DrivePicker multiple selectedItems={taskDriveAttachmentItems} onSelectionChange={setTaskDriveAttachmentItems} />
+                    ) : (
+                      <DriveConnectionPrompt message="Conecta Google Drive para importar archivos en tareas." />
+                    )
+                  }
+                />
 
                 <div className="flex gap-2">
                   <Button className="flex-1" disabled={taskSaving}>

@@ -33,6 +33,22 @@ export type ProjectAttachment = {
   size: number;
 };
 
+export type DriveItem = {
+  id: string;
+  name: string;
+  mime_type: string;
+  kind: "folder" | "file";
+  web_view_link: string | null;
+  size: number | null;
+  modified_time: string | null;
+};
+
+export type DriveConnectionStatus = {
+  connected: boolean;
+  google_email: string | null;
+  created_at: string | null;
+};
+
 export type TaskStatus = "pendiente" | "en progreso" | "completada";
 
 export type Task = {
@@ -68,6 +84,21 @@ export type MailboxMessage = {
 const endpoint = "/api/projects";
 const tasksEndpoint = "/api/tasks";
 const requestTimeoutMs = 8000;
+const clientStorageKey = "webstack_client_id";
+
+function getClientId() {
+  const existing = window.localStorage.getItem(clientStorageKey);
+  if (existing) {
+    return existing;
+  }
+  const next = window.crypto?.randomUUID?.() ?? `client-${Math.random().toString(36).slice(2)}`;
+  window.localStorage.setItem(clientStorageKey, next);
+  return next;
+}
+
+export function getDriveClientId() {
+  return getClientId();
+}
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -78,6 +109,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     response = await fetch(url, {
       ...options,
       headers: {
+        "X-Client-Id": getClientId(),
         ...(options?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...options?.headers
       },
@@ -158,6 +190,20 @@ export function uploadProjectAttachment(id: number, file: File) {
   });
 }
 
+export function importProjectLogoFromDrive(id: number, fileId: string) {
+  return request<Project>(`${endpoint}/${id}/logo/from-drive`, {
+    method: "POST",
+    body: JSON.stringify({ file_id: fileId })
+  });
+}
+
+export function importProjectAttachmentFromDrive(id: number, fileId: string) {
+  return request<Project>(`${endpoint}/${id}/attachments/from-drive`, {
+    method: "POST",
+    body: JSON.stringify({ file_id: fileId })
+  });
+}
+
 export function getTasks(params?: { status?: string; q?: string }) {
   const search = new URLSearchParams();
   if (params?.status) search.set("status", params.status);
@@ -196,6 +242,13 @@ export function uploadTaskAttachment(id: number, file: File) {
   });
 }
 
+export function importTaskAttachmentFromDrive(id: number, fileId: string) {
+  return request<Task>(`${tasksEndpoint}/${id}/attachments/from-drive`, {
+    method: "POST",
+    body: JSON.stringify({ file_id: fileId })
+  });
+}
+
 export function notifyTaskClient(id: number) {
   return request<{ status: string }>(`${tasksEndpoint}/${id}/notify-client`, {
     method: "POST"
@@ -210,4 +263,26 @@ export function syncMailbox() {
   return request<{ synced: number }>("/api/mailbox/sync", {
     method: "POST"
   });
+}
+
+export function listDriveItems(path: string) {
+  const search = new URLSearchParams();
+  search.set("path", path || "/");
+  return request<DriveItem[]>(`/api/drive/list?${search.toString()}`);
+}
+
+export function getDriveStatus() {
+  return request<DriveConnectionStatus>("/api/drive/status");
+}
+
+export function disconnectDrive() {
+  return request<{ status: string }>("/api/drive/disconnect", {
+    method: "DELETE"
+  });
+}
+
+export function buildDriveConnectUrl() {
+  const search = new URLSearchParams();
+  search.set("x_client_id", getClientId());
+  return `/api/drive/oauth/start?${search.toString()}`;
 }

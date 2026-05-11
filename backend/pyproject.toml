@@ -8,6 +8,7 @@ dependencies = [
     "alembic>=1.13.2",
     "fastapi>=0.115.0",
     "email-validator>=2.2.0",
+    "httpx>=0.27.2",
     "minio>=7.2.8",
     "pydantic-settings>=2.4.0",
     "psycopg[binary]>=3.2.1",
@@ -19,6 +20,5 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.27.2",
     "pytest>=8.3.2",
 ]
