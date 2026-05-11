@@ -3,6 +3,7 @@ export type Project = {
   title: string;
   description: string | null;
   client_email: string | null;
+  calendar_event_id: string | null;
   price: string;
   type: string;
   status: TaskStatus;
@@ -18,6 +19,7 @@ export type ProjectPayload = {
   title: string;
   description: string | null;
   client_email: string | null;
+  calendar_event_id: string | null;
   price: string;
   type: string;
   status: TaskStatus;

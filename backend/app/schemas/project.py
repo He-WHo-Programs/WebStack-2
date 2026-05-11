@@ -12,6 +12,7 @@ class ProjectBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=2000)
     client_email: EmailStr | None = None
+    calendar_event_id: str | None = Field(default=None, max_length=255)
     price: Decimal = Field(..., ge=0, max_digits=12, decimal_places=2)
     type: str = Field(..., min_length=1, max_length=40)
     status: ProjectStatus = "pendiente"
@@ -35,6 +36,7 @@ class ProjectUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=2000)
     client_email: EmailStr | None = None
+    calendar_event_id: str | None = Field(default=None, max_length=255)
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     type: str | None = Field(default=None, min_length=1, max_length=40)
     status: ProjectStatus | None = None

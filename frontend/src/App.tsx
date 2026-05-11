@@ -41,6 +41,7 @@ const emptyForm: ProjectPayload = {
   title: "",
   description: null,
   client_email: null,
+  calendar_event_id: null,
   price: "",
   type: "web",
   status: "pendiente",
@@ -537,6 +538,7 @@ export default function App() {
       title: project.title,
       description: project.description,
       client_email: project.client_email,
+      calendar_event_id: project.calendar_event_id,
       price: project.price,
       type: project.type,
       status: project.status,
@@ -589,11 +591,11 @@ export default function App() {
       <div className="rounded-xl border border-primary/15 bg-gradient-to-r from-white to-accent/10 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-sm font-medium">Google Drive</p>
+            <p className="text-sm font-medium">Google Drive y Calendar</p>
             <p className="text-sm text-muted-foreground">
               {driveStatus.connected
                 ? `Conectado como ${driveStatus.google_email ?? "cuenta Google"}`
-                : "Conecta tu propia cuenta para importar archivos por usuario."}
+                : "Conecta tu propia cuenta para importar archivos y crear eventos de proyecto por usuario."}
             </p>
           </div>
           <div className="flex gap-2">
@@ -897,6 +899,11 @@ export default function App() {
                     <div>
                       <h2 className="font-medium">{project.title}</h2>
                       <p className="mt-1 text-sm text-muted-foreground">{project.description || "Sin descripcion"}</p>
+                      {project.calendar_event_id && (
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          Calendar ID: <span className="font-medium text-foreground/80">{project.calendar_event_id}</span>
+                        </p>
+                      )}
                       <div className="mt-2 flex flex-wrap gap-2">
                         {project.logo_filename && (
                           <a href={`/api/projects/${project.id}/logo`} target="_blank" rel="noreferrer">

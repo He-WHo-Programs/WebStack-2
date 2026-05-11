@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
+from httpx import HTTPError
 from sqlalchemy import or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from app.db.session import get_db
 from app.models.project import Project
 from app.schemas.drive import DriveImportRequest
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
+from app.services.calendar import create_project_calendar_event, delete_project_calendar_event, update_project_calendar_event
 from app.services.drive import download_drive_file
 from app.services.mail import get_notification_recipient, send_completion_email
 from app.services.search import PROJECTS_COLLECTION, delete_document, search_documents, upsert_document
@@ -55,12 +57,23 @@ def list_projects(
 
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
-def create_project(payload: ProjectCreate, db: Session = Depends(get_db)) -> Project:
+def create_project(
+    payload: ProjectCreate,
+    client_id: str = Depends(get_client_id),
+    db: Session = Depends(get_db),
+) -> Project:
     try:
         project = Project(**payload.model_dump())
         db.add(project)
         db.commit()
         db.refresh(project)
+        if not project.calendar_event_id:
+            try:
+                project.calendar_event_id = create_project_calendar_event(db, client_id, project)
+                db.commit()
+                db.refresh(project)
+            except (ValueError, HTTPError):
+                pass
         try:
             sync_project(project)
         except Exception:
@@ -83,7 +96,12 @@ def get_project(project_id: int, db: Session = Depends(get_db)) -> Project:
 
 
 @router.put("/{project_id}", response_model=ProjectRead)
-def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depends(get_db)) -> Project:
+def update_project(
+    project_id: int,
+    payload: ProjectUpdate,
+    client_id: str = Depends(get_client_id),
+    db: Session = Depends(get_db),
+) -> Project:
     try:
         project = db.get(Project, project_id)
     except OperationalError as exc:
@@ -93,6 +111,8 @@ def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depend
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proyecto no encontrado")
 
     update_data = payload.model_dump(exclude_unset=True)
+    previous_calendar_event_id = project.calendar_event_id
+    calendar_event_id_was_updated = "calendar_event_id" in update_data
     start_date = update_data.get("start_date", project.start_date)
     end_date = update_data.get("end_date", project.end_date)
     if end_date < start_date:
@@ -107,6 +127,18 @@ def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depend
     try:
         db.commit()
         db.refresh(project)
+        if project.calendar_event_id and project.calendar_event_id == previous_calendar_event_id:
+            try:
+                update_project_calendar_event(db, client_id, project)
+            except (ValueError, HTTPError):
+                pass
+        elif not project.calendar_event_id and not previous_calendar_event_id and not calendar_event_id_was_updated:
+            try:
+                project.calendar_event_id = create_project_calendar_event(db, client_id, project)
+                db.commit()
+                db.refresh(project)
+            except (ValueError, HTTPError):
+                pass
         try:
             sync_project(project)
         except Exception:
@@ -118,7 +150,7 @@ def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depend
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
+def delete_project(project_id: int, client_id: str = Depends(get_client_id), db: Session = Depends(get_db)) -> None:
     try:
         project = db.get(Project, project_id)
         if project is None:
@@ -126,6 +158,11 @@ def delete_project(project_id: int, db: Session = Depends(get_db)) -> None:
         remove_object(project.logo_object_name)
         for attachment in project.attachments:
             remove_object(attachment.get("object_name"))
+        if project.calendar_event_id:
+            try:
+                delete_project_calendar_event(db, client_id, project.calendar_event_id)
+            except (ValueError, HTTPError):
+                pass
         db.delete(project)
         db.commit()
         try:

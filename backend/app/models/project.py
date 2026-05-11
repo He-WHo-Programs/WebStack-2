@@ -19,6 +19,7 @@ class Project(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, index=True, default="pendiente")
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     logo_object_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     logo_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     logo_content_type: Mapped[str | None] = mapped_column(String(120), nullable=True)

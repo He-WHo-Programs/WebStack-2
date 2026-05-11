@@ -29,7 +29,11 @@ class Settings(BaseSettings):
     google_drive_auth_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
     google_drive_redirect_uri: str = "http://127.0.0.1:8000/api/drive/oauth/callback"
     google_drive_frontend_redirect_url: str = "http://127.0.0.1:5173"
-    google_drive_scope: str = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email"
+    google_drive_scope: str = (
+        "https://www.googleapis.com/auth/drive.readonly "
+        "https://www.googleapis.com/auth/userinfo.email "
+        "https://www.googleapis.com/auth/calendar.events"
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
