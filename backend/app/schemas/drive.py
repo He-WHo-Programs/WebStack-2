@@ -16,3 +16,10 @@ class DriveItemRead(BaseModel):
 
 class DriveImportRequest(BaseModel):
     file_id: str
+
+
+class DriveUploadResultRead(BaseModel):
+    id: str
+    name: str
+    path: str
+    web_view_link: str | None = None

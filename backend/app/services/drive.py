@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.drive_connection import DriveConnection
-from app.schemas.drive import DriveItemRead
+from app.schemas.drive import DriveItemRead, DriveUploadResultRead
 from app.schemas.drive_connection import DriveConnectionStatusRead
 
 DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -27,12 +28,16 @@ GOOGLE_WORKSPACE_EXPORTS = {
 
 
 def has_google_oauth_config() -> bool:
-    return bool(settings.google_drive_client_id and settings.google_drive_client_secret)
+    return _is_real_google_oauth_value(settings.google_drive_client_id) and _is_real_google_oauth_value(
+        settings.google_drive_client_secret
+    )
 
 
 def build_google_drive_auth_url(client_id: str) -> str:
     if not has_google_oauth_config():
-        raise ValueError("Configura GOOGLE_DRIVE_CLIENT_ID y GOOGLE_DRIVE_CLIENT_SECRET para conectar Google Drive.")
+        raise ValueError(
+            "Configura GOOGLE_DRIVE_CLIENT_ID y GOOGLE_DRIVE_CLIENT_SECRET reales para conectar Google Drive."
+        )
 
     state = f"{client_id}:{uuid4().hex}"
     params = {
@@ -82,6 +87,26 @@ def download_drive_file(db: Session, client_id: str, file_id: str) -> tuple[str,
 
     content = _download_blob_file(access_token, file_id)
     return metadata["name"], content, mime_type
+
+
+def upload_file_to_drive_path(
+    db: Session,
+    client_id: str,
+    path: str,
+    filename: str,
+    content: bytes,
+    content_type: str,
+) -> DriveUploadResultRead:
+    connection = _get_connection_or_error(db, client_id)
+    access_token = _get_access_token(connection.refresh_token)
+    folder_id = _ensure_drive_path(access_token, path)
+    uploaded = _upload_blob_file(access_token, folder_id, filename, content, content_type)
+    return DriveUploadResultRead(
+        id=uploaded["id"],
+        name=uploaded["name"],
+        path=_normalize_drive_path(path),
+        web_view_link=uploaded.get("webViewLink"),
+    )
 
 
 def get_drive_connection_status(db: Session, client_id: str) -> DriveConnectionStatusRead:
@@ -201,6 +226,20 @@ def _find_child_folder(access_token: str, parent_id: str, folder_name: str) -> d
     return files[0] if files else None
 
 
+def _ensure_drive_path(access_token: str, path: str) -> str:
+    parent_id = "root"
+    normalized_path = _normalize_drive_path(path).strip("/")
+    if not normalized_path:
+        return parent_id
+
+    for segment in [part.strip() for part in normalized_path.split("/") if part.strip()]:
+        existing = _find_child_folder(access_token, parent_id, segment)
+        if existing is None:
+            existing = _create_folder(access_token, parent_id, segment)
+        parent_id = existing["id"]
+    return parent_id
+
+
 def _list_children(access_token: str, parent_id: str) -> list[dict]:
     return _list_files(
         access_token,
@@ -228,6 +267,22 @@ def _list_files(access_token: str, query: str, page_size: int) -> list[dict]:
     return response.json().get("files", [])
 
 
+def _create_folder(access_token: str, parent_id: str, folder_name: str) -> dict:
+    response = httpx.post(
+        "https://www.googleapis.com/drive/v3/files",
+        headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+        params={"supportsAllDrives": "true", "fields": "id,name,mimeType"},
+        json={
+            "name": folder_name,
+            "mimeType": DRIVE_FOLDER_MIME,
+            "parents": [parent_id],
+        },
+        timeout=20.0,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def _get_file_metadata(access_token: str, file_id: str) -> dict:
     response = httpx.get(
         f"{settings.google_drive_api_base_url}/files/{file_id}",
@@ -251,6 +306,23 @@ def _download_blob_file(access_token: str, file_id: str) -> bytes:
     )
     response.raise_for_status()
     return response.content
+
+
+def _upload_blob_file(access_token: str, parent_id: str, filename: str, content: bytes, content_type: str) -> dict:
+    metadata = {"name": filename, "parents": [parent_id]}
+    files = {
+        "metadata": ("metadata", json.dumps(metadata), "application/json; charset=UTF-8"),
+        "file": (filename, content, content_type),
+    }
+    response = httpx.post(
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType": "multipart", "supportsAllDrives": "true", "fields": "id,name,webViewLink"},
+        headers={"Authorization": f"Bearer {access_token}"},
+        files=files,
+        timeout=30.0,
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def _export_google_workspace_file(access_token: str, file_id: str, export_mime: str) -> bytes:
@@ -283,3 +355,27 @@ def _escape_query_value(value: str) -> str:
 
 def _append_extension_if_missing(filename: str, extension: str) -> str:
     return filename if filename.lower().endswith(extension.lower()) else f"{filename}{extension}"
+
+
+def _normalize_drive_path(path: str) -> str:
+    trimmed = path.strip()
+    if not trimmed:
+        return "/"
+    segments = [segment.strip() for segment in trimmed.split("/") if segment.strip()]
+    return f"/{'/'.join(segments)}" if segments else "/"
+
+
+def _is_real_google_oauth_value(value: str | None) -> bool:
+    if value is None:
+        return False
+    normalized = value.strip()
+    if not normalized:
+        return False
+    placeholders = {
+        "tu-client-id",
+        "tu-client-secret",
+        "your-client-id",
+        "your-client-secret",
+        "changeme",
+    }
+    return normalized.lower() not in placeholders

@@ -19,7 +19,8 @@ uv run uvicorn app.main:app --reload
 ```
 
 API: http://127.0.0.1:8000
-MinIO Console: http://127.0.0.1:9001
+MinIO API: http://127.0.0.1:9010
+MinIO Console: http://127.0.0.1:9011
 TypeSense: http://127.0.0.1:8108/health
 
 ## Frontend

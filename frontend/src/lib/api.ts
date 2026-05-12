@@ -51,6 +51,17 @@ export type DriveConnectionStatus = {
   created_at: string | null;
 };
 
+export type DriveUploadResult = {
+  id: string;
+  name: string;
+  path: string;
+  web_view_link: string | null;
+};
+
+export type DriveConnectPayload = {
+  url: string;
+};
+
 export type TaskStatus = "pendiente" | "en progreso" | "completada";
 
 export type Task = {
@@ -287,4 +298,19 @@ export function buildDriveConnectUrl() {
   const search = new URLSearchParams();
   search.set("x_client_id", getClientId());
   return `/api/drive/oauth/start?${search.toString()}`;
+}
+
+export function getDriveConnectUrl() {
+  return request<DriveConnectPayload>("/api/drive/oauth/url");
+}
+
+export function uploadLocalFileToDrive(path: string, file: File) {
+  const formData = new FormData();
+  formData.append("path", path);
+  formData.append("file", file);
+  return request<DriveUploadResult>("/api/drive/upload", {
+    method: "POST",
+    headers: {},
+    body: formData
+  });
 }

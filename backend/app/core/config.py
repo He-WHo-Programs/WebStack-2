@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     google_drive_redirect_uri: str = "http://127.0.0.1:8000/api/drive/oauth/callback"
     google_drive_frontend_redirect_url: str = "http://127.0.0.1:5173"
     google_drive_scope: str = (
-        "https://www.googleapis.com/auth/drive.readonly "
+        "https://www.googleapis.com/auth/drive "
         "https://www.googleapis.com/auth/userinfo.email "
         "https://www.googleapis.com/auth/calendar.events"
     )

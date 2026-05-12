@@ -4,10 +4,11 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
   createProject,
   createTask,
-  buildDriveConnectUrl,
   disconnectDrive,
+  getDriveConnectUrl,
   DriveConnectionStatus,
   DriveItem,
+  DriveUploadResult,
   deleteProject,
   deleteTask,
   getDriveStatus,
@@ -26,6 +27,7 @@ import {
   syncMailbox,
   Task,
   TaskPayload,
+  uploadLocalFileToDrive,
   uploadProjectAttachment,
   uploadProjectLogo,
   uploadTaskAttachment,
@@ -237,6 +239,22 @@ function UploadSourceField({ id, label, source, onSourceChange, localInput, driv
 }
 
 function DriveConnectionPrompt({ message }: { message: string }) {
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState("");
+
+  async function handleConnectDrive() {
+    setConnecting(true);
+    setConnectError("");
+    try {
+      const { url } = await getDriveConnectUrl();
+      window.location.assign(url);
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : "No se pudo iniciar la conexion con Google Drive");
+    } finally {
+      setConnecting(false);
+    }
+  }
+
   return (
     <div className="flex min-h-44 flex-col justify-between rounded-xl border border-dashed border-primary/25 bg-gradient-to-b from-white via-secondary/5 to-accent/10 p-4">
       <div className="space-y-3">
@@ -248,14 +266,20 @@ function DriveConnectionPrompt({ message }: { message: string }) {
           <p className="text-sm leading-relaxed text-muted-foreground">{message}</p>
         </div>
       </div>
+      {connectError && (
+        <div className="mt-4 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {connectError}
+        </div>
+      )}
       <Button
         type="button"
         variant="outline"
         className="mt-4 w-full justify-center border-primary/20 bg-white/80"
-        onClick={() => window.location.assign(buildDriveConnectUrl())}
+        onClick={() => void handleConnectDrive()}
+        disabled={connecting}
       >
         <Cloud className="h-4 w-4" />
-        Conectar Google Drive
+        {connecting ? "Preparando conexion..." : "Conectar Google Drive"}
       </Button>
     </div>
   );
@@ -293,6 +317,12 @@ export default function App() {
   const [mailboxError, setMailboxError] = useState("");
   const [driveStatus, setDriveStatus] = useState<DriveConnectionStatus>({ connected: false, google_email: null, created_at: null });
   const [driveStatusLoading, setDriveStatusLoading] = useState(true);
+  const [driveUploadPath, setDriveUploadPath] = useState("/");
+  const [driveUploadFile, setDriveUploadFile] = useState<File | null>(null);
+  const [driveUploadSaving, setDriveUploadSaving] = useState(false);
+  const [driveUploadError, setDriveUploadError] = useState("");
+  const [driveUploadResult, setDriveUploadResult] = useState<DriveUploadResult | null>(null);
+  const [driveConnectLoading, setDriveConnectLoading] = useState(false);
 
   const total = useMemo(() => projects.reduce((sum, project) => sum + Number(project.price), 0), [projects]);
 
@@ -532,6 +562,42 @@ export default function App() {
     }
   }
 
+  async function handleDriveConnect() {
+    setError("");
+    setDriveConnectLoading(true);
+    try {
+      const { url } = await getDriveConnectUrl();
+      window.location.assign(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo iniciar la conexion con Google Drive");
+    } finally {
+      setDriveConnectLoading(false);
+    }
+  }
+
+  async function handleDriveUpload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDriveUploadError("");
+    setDriveUploadResult(null);
+
+    if (!driveUploadFile) {
+      setDriveUploadError("Selecciona un archivo para subir.");
+      return;
+    }
+
+    setDriveUploadSaving(true);
+    try {
+      const result = await uploadLocalFileToDrive(driveUploadPath || "/", driveUploadFile);
+      setDriveUploadResult(result);
+      setDriveUploadFile(null);
+      setDriveUploadPath("/");
+    } catch (err) {
+      setDriveUploadError(err instanceof Error ? err.message : "No se pudo subir el archivo a Google Drive");
+    } finally {
+      setDriveUploadSaving(false);
+    }
+  }
+
   function startEditing(project: Project) {
     setEditingId(project.id);
     setForm({
@@ -599,9 +665,9 @@ export default function App() {
             </p>
           </div>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" disabled={driveStatusLoading} onClick={() => window.location.assign(buildDriveConnectUrl())}>
+            <Button type="button" variant="outline" disabled={driveStatusLoading || driveConnectLoading} onClick={() => void handleDriveConnect()}>
               <Cloud className="h-4 w-4" />
-              {driveStatus.connected ? "Reconectar" : "Conectar Google Drive"}
+              {driveConnectLoading ? "Preparando..." : driveStatus.connected ? "Reconectar" : "Conectar Google Drive"}
             </Button>
             {driveStatus.connected && (
               <Button type="button" variant="ghost" onClick={() => void handleDriveDisconnect()}>
@@ -1194,6 +1260,58 @@ export default function App() {
       </section>
 
       <section className="container border-t border-primary/15 py-8">
+        <div className="mb-8 border-t-2 border-black/80 pt-8">
+          <div className="mb-4 max-w-2xl">
+            <p className="mb-2 text-sm font-semibold uppercase tracking-[0.18em] text-primary/80">Subida a Drive</p>
+            <h2 className="text-xl font-semibold tracking-normal">Enviar archivo a una ruta</h2>
+          </div>
+
+          <div className="max-w-3xl rounded-xl border bg-white/92 p-4 shadow-md shadow-primary/5">
+            {!driveStatus.connected ? (
+              <DriveConnectionPrompt message="Conecta Google Drive para subir un archivo local a una ruta concreta de tu Drive." />
+            ) : (
+              <form className="grid gap-4 md:grid-cols-[1fr_1fr_auto]" onSubmit={handleDriveUpload}>
+                <div className="space-y-2">
+                  <Label htmlFor="drive_upload_file">Archivo local</Label>
+                  <Input
+                    id="drive_upload_file"
+                    type="file"
+                    onChange={(event) => setDriveUploadFile(event.target.files?.[0] ?? null)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="drive_upload_path">Ruta de Drive</Label>
+                  <Input
+                    id="drive_upload_path"
+                    value={driveUploadPath}
+                    onChange={(event) => setDriveUploadPath(event.target.value)}
+                    placeholder="/Clientes/2026"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <Button type="submit" disabled={driveUploadSaving} className="w-full md:w-auto">
+                    {driveUploadSaving ? "Subiendo..." : "Subir a Drive"}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {driveUploadError && (
+              <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+                {driveUploadError}
+              </div>
+            )}
+
+            {driveUploadResult && (
+              <div className="mt-4 rounded-lg border border-primary/15 bg-secondary/10 p-4 text-sm">
+                <p className="font-medium">{driveUploadResult.name}</p>
+                <p className="mt-1 text-muted-foreground">Ruta: {driveUploadResult.path}</p>
+                <p className="mt-1 text-muted-foreground">ID: {driveUploadResult.id}</p>
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="mb-2 text-sm font-semibold uppercase tracking-[0.18em] text-primary/80">Buzon</p>
