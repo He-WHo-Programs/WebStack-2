@@ -22,6 +22,18 @@ class Settings(BaseSettings):
     gmail_app_password: str | None = None
     notification_email: str | None = None
     notification_password: str | None = None
+    google_drive_client_id: str | None = None
+    google_drive_client_secret: str | None = None
+    google_drive_token_url: str = "https://oauth2.googleapis.com/token"
+    google_drive_api_base_url: str = "https://www.googleapis.com/drive/v3"
+    google_drive_auth_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    google_drive_redirect_uri: str = "http://127.0.0.1:8000/api/drive/oauth/callback"
+    google_drive_frontend_redirect_url: str = "http://127.0.0.1:5173"
+    google_drive_scope: str = (
+        "https://www.googleapis.com/auth/drive "
+        "https://www.googleapis.com/auth/userinfo.email "
+        "https://www.googleapis.com/auth/calendar.events"
+    )
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

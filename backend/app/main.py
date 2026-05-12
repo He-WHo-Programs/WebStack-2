@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.drive import router as drive_router
 from app.api.mailbox import router as mailbox_router
 from app.api.projects import router as projects_router
 from app.api.tasks import router as tasks_router
@@ -39,3 +40,4 @@ def startup() -> None:
 app.include_router(projects_router, prefix="/api/projects", tags=["projects"])
 app.include_router(tasks_router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(mailbox_router, prefix="/api/mailbox", tags=["mailbox"])
+app.include_router(drive_router, prefix="/api/drive", tags=["drive"])
